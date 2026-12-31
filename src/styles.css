@@ -113,6 +113,9 @@ kbd { font: inherit; font-size: 12px; font-weight: 600; color: #eef7f7; border: 
 /* Beside a card, the name and Play button move to the free side. */
 @media (min-width: 900px), (max-height: 519px) {
   .has-card .header { justify-content: flex-start; gap: 20px; }
-  .has-card.card-left .header { flex-direction: row-reverse; }
+  .has-card.card-left:not(.embedded) .header { flex-direction: row-reverse; }
 }
+.embedded .header { justify-content: flex-start; gap: 20px; }
+@media (min-width: 900px) and (min-height: 520px) { .embedded .card { top: 76px; } }
+@media (max-height: 519px) { .embedded .card { top: 62px; max-height: calc(100dvh - 72px); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; transition-duration: .01ms !important; } }

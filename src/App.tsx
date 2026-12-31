@@ -14,6 +14,8 @@ const moods: { id: Mood; name: string; caption: string; icon: typeof Sun }[] = [
 ]
 type Panel = 'light' | 'animals' | 'settings'
 const IDLE = 7000
+// A page that embeds the tank may put its own button over the top right corner.
+const embedded = window.self !== window.top
 const calm = window.matchMedia('(prefers-reduced-motion: reduce)')
 const coarse = window.matchMedia('(pointer: coarse)').matches
 
@@ -172,7 +174,7 @@ export default function App() {
     <button className="tool" data-panel={id} aria-expanded={panel === id} aria-label={label} onClick={() => { setSelected(null); setPanel(value => value === id ? null : id) }}><Icon /><span>{name}</span></button>
   const activeMood = moods.find(item => item.id === mood)!
 
-  return <main className={`experience ${idle && !busy ? 'is-idle' : ''} ${chosen ? `has-card ${cardSide}` : ''} ${working ? '' : 'no-tank'}`} data-audio-state={audioStatus}
+  return <main className={`experience ${idle && !busy ? 'is-idle' : ''} ${chosen ? `has-card ${cardSide}` : ''} ${working ? '' : 'no-tank'} ${embedded ? 'embedded' : ''}`} data-audio-state={audioStatus}
     // A tap where the hidden controls sit only brings them back.
     onPointerDownCapture={event => { wokeControls.current = idle && !busy && event.clientY > (controls.current?.getBoundingClientRect().top ?? Infinity) }}>
     <Aquarium options={options} selected={chosen ? selected : null} handle={tank} marker={marker} status={status} onReady={onReady} onSelect={select} onWater={water} onFed={fed} />
