@@ -1,179 +1,247 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { AudioLines, Check, ChevronDown, Eye, EyeOff, Maximize, Minimize, Moon, Pause, Play, SlidersHorizontal, Sun, Sunset, Volume2, Waves, X } from 'lucide-react'
-import Aquarium, { type Mood } from './aquarium/Aquarium'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Check, ChevronLeft, ChevronRight, Fish, Maximize, Minimize, Moon, Pause, Play, SlidersHorizontal, Sun, SunMoon, Sunset, Utensils, Volume2, VolumeX, Waves, X } from 'lucide-react'
+import Aquarium, { type AquariumHandle } from './aquarium/Aquarium'
+import { CRAWLER_ID, type AquariumOptions, type Mood } from './aquarium/reef'
 import { AquariumAudio, type AudioStatus } from './aquarium/audio'
-import { SPECIES } from './aquarium/simulation'
+import { CRAWLERS, ROSTER, SPECIES } from './aquarium/species'
+import { defaults, loadSettings, saveSettings } from './settings'
 
 const moods: { id: Mood; name: string; caption: string; icon: typeof Sun }[] = [
-  { id: 'day', name: 'Daylight', caption: 'Sunlit shallows', icon: Sun },
-  { id: 'dusk', name: 'Golden hour', caption: 'The quiet between tides', icon: Sunset },
-  { id: 'night', name: 'Moonlight', caption: 'A world after dark', icon: Moon },
+  { id: 'day', name: 'Daylight', caption: 'Bright water, busy fish', icon: Sun },
+  { id: 'dusk', name: 'Golden hour', caption: 'Warm, low light', icon: Sunset },
+  { id: 'night', name: 'Moonlight', caption: 'Corals glow, most fish rest', icon: Moon },
+  { id: 'auto', name: 'Day to night', caption: 'Changes by itself every few minutes', icon: SunMoon },
+]
+type Panel = 'light' | 'animals' | 'settings'
+const IDLE = 7000
+const calm = window.matchMedia('(prefers-reduced-motion: reduce)')
+const coarse = window.matchMedia('(pointer: coarse)').matches
+
+/** Everything you can meet, one entry per species, in the order the guide shows. */
+const residents = (population: number) => [
+  ...SPECIES.map((species, id) => ({ ...species, id, count: ROSTER.slice(0, population).filter(index => index === id).length })).filter(entry => entry.count > 0),
+  ...CRAWLERS.map((species, kind) => ({ ...species, id: CRAWLER_ID + kind, count: 1 })),
 ]
 
-const defaultSettings = { current: 0.5, light: 0.7, population: SPECIES.length }
-
 export default function App() {
+  const [settings, setSettings] = useState(loadSettings)
+  const { mood, current, light, population, sound } = settings
   const [ready, setReady] = useState(false)
-  const [paused, setPaused] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-  const [mood, setMood] = useState<Mood>('day')
-  const [current, setCurrent] = useState(defaultSettings.current)
-  const [population, setPopulation] = useState<number>(defaultSettings.population)
-  const [light, setLight] = useState(defaultSettings.light)
-  const [sound, setSound] = useState(true)
+  const [working, setWorking] = useState(true)
+  const [still, setStill] = useState(calm.matches)
+  const [paused, setPaused] = useState(calm.matches)
   const [audioStatus, setAudioStatus] = useState<AudioStatus>('waiting')
-  const [hidden, setHidden] = useState(true)
   const [fullscreen, setFullscreen] = useState(false)
-  const [panel, setPanel] = useState<'light' | 'settings' | null>(null)
+  const [idle, setIdle] = useState(false)
+  const [panel, setPanel] = useState<Panel | null>(null)
+  const [selected, setSelected] = useState<number | null>(null)
+  const [cardSide, setCardSide] = useState('')
   const [notice, setNotice] = useState('')
+  const [hint, setHint] = useState(true)
   const audio = useRef<AquariumAudio | null>(null)
-  const soundWanted = useRef(true)
-  const toolbar = useRef<HTMLDivElement>(null)
-  const activeMood = moods.find(item => item.id === mood)!
-  const MoodIcon = activeMood.icon
-  const onReady = useCallback(() => setReady(true), [])
+  const tank = useRef<AquariumHandle | null>(null)
+  const marker = useRef<HTMLDivElement>(null)
+  const status = useRef<HTMLSpanElement>(null)
+  const controls = useRef<HTMLDivElement>(null)
+  const card = useRef<HTMLElement>(null)
+  const opener = useRef<HTMLElement | null>(null)
+  const wokeControls = useRef(false)
+  const change = (patch: Partial<typeof settings>) => setSettings(value => ({ ...value, ...patch }))
 
-  const toggleSound = useCallback(() => {
-    soundWanted.current = !soundWanted.current
-    setSound(soundWanted.current)
-    audio.current?.setEnabled(soundWanted.current)
+  const options = useMemo<AquariumOptions>(() => ({ paused, mood, current, population, light, still }), [paused, mood, current, population, light, still])
+  const everyone = useMemo(() => residents(population), [population])
+  // A second chromis shares the species card of the first.
+  const speciesId = selected === null ? null : selected >= CRAWLER_ID ? selected : ROSTER[selected]
+  const chosen = everyone.find(entry => entry.id === speciesId)
+  const onReady = useCallback((started: boolean) => { setReady(true); setWorking(started) }, [])
+
+  useEffect(() => saveSettings(settings), [settings])
+  useEffect(() => {
+    const update = () => { setStill(calm.matches); if (calm.matches) setPaused(true) }
+    calm.addEventListener('change', update)
+    return () => calm.removeEventListener('change', update)
   }, [])
 
   useEffect(() => {
     const ambience = new AquariumAudio(setAudioStatus)
     audio.current = ambience
-    ambience.setEnabled(soundWanted.current)
-    const unlock = (event: Event) => {
-      if ((event.target as HTMLElement).closest('[data-audio-toggle]')) return
-      if (event instanceof KeyboardEvent && event.key.toLowerCase() === 'm') return
-      ambience.unlock()
-    }
-    document.addEventListener('pointerdown', unlock)
+    // Browsers only allow sound after a tap or key press, so nothing loads before one.
+    const unlock = () => ambience.unlock()
+    document.addEventListener('pointerup', unlock)
     document.addEventListener('keydown', unlock)
     document.addEventListener('visibilitychange', ambience.visibility)
     return () => {
-      document.removeEventListener('pointerdown', unlock)
+      document.removeEventListener('pointerup', unlock)
       document.removeEventListener('keydown', unlock)
       document.removeEventListener('visibilitychange', ambience.visibility)
       ambience.dispose()
       audio.current = null
     }
   }, [])
+  useEffect(() => audio.current?.setEnabled(sound), [sound])
 
+  const fed = useCallback((added: number) => {
+    setHint(false)
+    if (!added) setNotice('There is plenty of food in the water. Give them a moment.')
+  }, [])
+  const feed = useCallback(() => {
+    setPaused(false); setPanel(null)
+    fed(tank.current?.feed() ?? 0)
+  }, [fed])
+  const close = useCallback(() => {
+    setSelected(null)
+    opener.current?.focus(); opener.current = null
+  }, [])
+  const water = () => {
+    if (wokeControls.current) return false
+    if (panel) { setPanel(null); return false }
+    if (selected !== null) { setSelected(null); return false }
+    if (paused) { setNotice('The aquarium is paused. Press Play, then tap the water to feed.'); return false }
+    return true
+  }
+  // The card opens on the other side of the screen from the animal it describes.
+  const show = (id: number) => {
+    const at = tank.current?.where(id)
+    setCardSide(at ? `${at.y < 0.5 ? 'card-low' : ''} ${at.x > 0.5 ? 'card-left' : ''}` : '')
+    setSelected(id)
+  }
+  const select = (id: number) => { setPanel(null); setHint(false); show(id) }
+  const browse = (step: number) => {
+    const at = everyone.findIndex(entry => entry.id === speciesId)
+    show(everyone[(at + step + everyone.length) % everyone.length].id)
+  }
   const toggleFullscreen = useCallback(async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen()
-      else if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen()
-      else { setHidden(true); setNotice('Enjoy the uninterrupted view. Tap the eye to bring the controls back.') }
-    } catch { setNotice('Fullscreen is unavailable here. Use the eye button for an uninterrupted view.') }
+      else await document.documentElement.requestFullscreen()
+    } catch { setNotice('This browser can’t go fullscreen here.') }
   }, [])
 
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement
-      if (target.matches('input, textarea, select') || target.isContentEditable || event.altKey || event.ctrlKey || event.metaKey) return
-      if (event.code === 'Space' && !target.closest('button, a')) { event.preventDefault(); setPaused(value => !value) }
-      if (event.key.toLowerCase() === 'm') void toggleSound()
-      if (event.key.toLowerCase() === 'f') void toggleFullscreen()
-      if (event.key.toLowerCase() === 'h') { setHidden(value => !value); setPanel(null) }
-      if (event.key === 'Escape') { setPanel(null); setHidden(false) }
-    }
-    const fullscreenChange = () => setFullscreen(Boolean(document.fullscreenElement))
-    document.addEventListener('keydown', keyboard)
-    document.addEventListener('fullscreenchange', fullscreenChange)
-    return () => {
-      document.removeEventListener('keydown', keyboard)
-      document.removeEventListener('fullscreenchange', fullscreenChange)
-    }
-  }, [toggleSound, toggleFullscreen])
-
-  useEffect(() => {
-    if (!panel) return
-    const close = (event: PointerEvent) => {
-      if (!toolbar.current?.contains(event.target as Node)) setPanel(null)
-    }
-    const escape = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.repeat) return
+      const target = event.target as HTMLElement, key = event.key.toLowerCase()
       if (event.key === 'Escape') {
-        setPanel(null)
-        toolbar.current?.querySelector<HTMLButtonElement>(`[data-panel="${panel}"]`)?.focus()
+        if (panel) { setPanel(null); controls.current?.querySelector<HTMLButtonElement>(`[data-panel="${panel}"]`)?.focus() }
+        else if (selected !== null) close()
+        return
       }
+      if (event.code === 'Space' && !target.closest('button, a, input')) { event.preventDefault(); setPaused(value => !value) }
+      if (key === 'e') feed()
+      if (key === 'm') setSettings(value => ({ ...value, sound: !value.sound }))
+      if (key === 'f') void toggleFullscreen()
+      if (key === 'h') { setPanel(null); window.setTimeout(() => setIdle(true)) }
     }
-    document.addEventListener('pointerdown', close)
-    document.addEventListener('keydown', escape)
-    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', escape) }
-  }, [panel])
+    const screen = () => setFullscreen(Boolean(document.fullscreenElement))
+    document.addEventListener('keydown', keyboard)
+    document.addEventListener('fullscreenchange', screen)
+    return () => { document.removeEventListener('keydown', keyboard); document.removeEventListener('fullscreenchange', screen) }
+  }, [panel, selected, close, feed, toggleFullscreen])
+
+  // Controls step aside while you watch and return with the next touch, move or key.
+  const busy = panel !== null || selected !== null || paused || !ready
+  useEffect(() => {
+    let timer = 0, last = { x: -1, y: -1 }
+    const wake = (event?: Event) => {
+      if (event instanceof KeyboardEvent && event.key.toLowerCase() === 'h') return
+      if (event instanceof PointerEvent && event.type === 'pointermove') {
+        // Browsers report a move when the layout changes under a resting mouse.
+        if (event.clientX === last.x && event.clientY === last.y) return
+        last = { x: event.clientX, y: event.clientY }
+      }
+      setIdle(false)
+      window.clearTimeout(timer)
+      if (!busy) timer = window.setTimeout(() => {
+        if (controls.current?.querySelector(':focus-visible')) return
+        setIdle(true); setHint(false)
+      }, IDLE)
+    }
+    wake()
+    for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) document.addEventListener(type, wake)
+    return () => { window.clearTimeout(timer); for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) document.removeEventListener(type, wake) }
+  }, [busy])
 
   useEffect(() => {
     if (!notice) return
-    const timeout = window.setTimeout(() => setNotice(''), 6000)
-    return () => clearTimeout(timeout)
+    const timer = window.setTimeout(() => setNotice(''), 5000)
+    return () => clearTimeout(timer)
   }, [notice])
+  useEffect(() => { if (panel) controls.current?.querySelector<HTMLElement>('.panel button, .panel input')?.focus({ preventScroll: true }) }, [panel])
 
-  return <main data-audio-state={audioStatus} className={`experience ${hidden ? 'is-immersed' : ''} ${ready ? 'is-ready' : ''}`}>
-    <Aquarium options={{ paused, mood, current, population, light }} onReady={onReady} />
-    <div className="edge-shade" aria-hidden="true" />
+  const tab = (id: Panel, name: string, Icon: typeof Sun, label = name) =>
+    <button className="tool" data-panel={id} aria-expanded={panel === id} aria-label={label} onClick={() => { setSelected(null); setPanel(value => value === id ? null : id) }}><Icon /><span>{name}</span></button>
+  const activeMood = moods.find(item => item.id === mood)!
 
-    {!ready && <div className="loading" role="status" aria-label="Loading aquarium"><Waves size={30} /></div>}
+  return <main className={`experience ${idle && !busy ? 'is-idle' : ''} ${chosen ? `has-card ${cardSide}` : ''} ${working ? '' : 'no-tank'}`} data-audio-state={audioStatus}
+    // A tap where the hidden controls sit only brings them back.
+    onPointerDownCapture={event => { wokeControls.current = idle && !busy && event.clientY > (controls.current?.getBoundingClientRect().top ?? Infinity) }}>
+    <Aquarium options={options} selected={chosen ? selected : null} handle={tank} marker={marker} status={status} onReady={onReady} onSelect={select} onWater={water} onFed={fed} />
+    <div className="marker" ref={marker} hidden={!chosen} aria-hidden="true" />
+    {!ready && <div className="loading" role="status"><Waves aria-hidden="true" /><span>Filling the tank</span></div>}
 
-    <header className="header interface" inert={hidden}>
-      <a className="brand" href="./" aria-label="Pelagic home">
-        <span className="brand-icon"><Waves size={29} strokeWidth={1.25} /></span>
-        <span>pelagic<span className="brand-period">.</span></span>
-      </a>
-      <span className="header-note">A LITTLE OCEAN, ALL TO YOURSELF</span>
-      <div className="header-end">
-        <span className={`live-status ${paused ? 'is-paused' : ''}`}><span />{paused ? 'A moment, held' : 'A living aquarium'}</span>
-        <span className="header-divider" />
-        <button className="icon-button" onClick={() => { setHidden(true); setPanel(null) }} aria-label="Hide controls" title="Hide controls (H)"><EyeOff size={19} strokeWidth={1.5} /></button>
-      </div>
+    <header className="header fades">
+      <h1 className="brand"><Waves aria-hidden="true" />Pelagic</h1>
+      {paused && ready && <button className="play-button" onClick={() => setPaused(false)}><Play aria-hidden="true" />Play</button>}
     </header>
 
-    {hidden && <button className="reveal-button icon-button" onClick={() => setHidden(false)} aria-label="Show controls" title="Show controls (H)"><Eye size={20} strokeWidth={1.5} /></button>}
-
-    <div className="scene-caption interface" inert={hidden}>
-      <div className="scene-eyebrow"><span className="scene-line" /> THE LIVING REEF</div>
-      <h1>A reef at home</h1>
-      <p><span>{activeMood.caption}</span><span className="caption-dot">·</span><span>{population + 4} different species</span></p>
-    </div>
-
-    <div className="bottom-bar interface" inert={hidden}>
-      <span className="breathe-note"><span className={`breathing-ring ${paused ? 'is-paused' : ''}`} />Slow down. Stay awhile.</span>
-      <div className="toolbar-wrap" ref={toolbar}>
-        {panel === 'light' && <section className="popover light-popover" aria-label="Aquarium lighting">
-          <div className="popover-heading"><span>A different kind of blue</span><button className="close-button" onClick={() => setPanel(null)} aria-label="Close lighting"><X size={16} /></button></div>
-          {moods.map(item => <button key={item.id} className={`mood-option ${mood === item.id ? 'selected' : ''}`} onClick={() => { setMood(item.id); setPanel(null) }} aria-pressed={mood === item.id}>
-            <span className={`mood-swatch ${item.id}`}><item.icon size={20} strokeWidth={1.5} /></span>
-            <span><strong>{item.name}</strong><small>{item.caption}</small></span>
-            {mood === item.id && <Check size={16} />}
-          </button>)}
-        </section>}
-        {panel === 'settings' && <section className="popover settings-popover" aria-label="Aquarium settings">
-          <div className="popover-heading"><span>Make yourself at home</span><button className="close-button" onClick={() => setPanel(null)} aria-label="Close settings"><X size={16} /></button></div>
-          <label className="slider-label" htmlFor="current">Water current <span>{current < 0.7 ? 'Gentle' : current > 1.2 ? 'Lively' : 'Easygoing'}</span></label>
-          <input id="current" type="range" min="0.3" max="1.8" step="0.1" value={current} onChange={event => setCurrent(Number(event.target.value))} />
-          <label className="slider-label" htmlFor="light">Ambient light <span>{Math.round(light * 100)}%</span></label>
-          <input id="light" type="range" min="0.65" max="1.3" step="0.05" value={light} onChange={event => setLight(Number(event.target.value))} />
-          <label className="slider-label" htmlFor="population">Swimming animals <span>{population}</span></label>
-          <input id="population" type="range" min="3" max={SPECIES.length} step="1" value={population} onChange={event => setPopulation(Number(event.target.value))} />
-          <div className="settings-footer"><span>One of each species.</span><button onClick={() => { setCurrent(defaultSettings.current); setLight(defaultSettings.light); setPopulation(defaultSettings.population) }}>Reset</button></div>
-          <p className="sound-credit">Aquarium recording by <a href="https://freesound.org/people/DudeAwesome/sounds/386023/" target="_blank" rel="noreferrer">DudeAwesome</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a><br />Edited for a soft, continuous loop.</p>
-        </section>}
-        <nav className="toolbar" aria-label="Aquarium controls">
-          <button className={`tool-button lighting-button ${panel === 'light' ? 'active' : ''}`} onClick={() => setPanel(value => value === 'light' ? null : 'light')} aria-expanded={panel === 'light'} aria-label={`Lighting: ${activeMood.name}`} data-panel="light">
-            <MoodIcon size={19} strokeWidth={1.5} /><span>{activeMood.name}</span><ChevronDown className={panel === 'light' ? 'chevron-open' : ''} size={13} />
-          </button>
-          <span className="tool-divider" />
-          <button data-audio-toggle className={`tool-button sound-button ${sound ? 'active' : ''}`} onClick={toggleSound} aria-pressed={sound} aria-label={sound ? 'Mute aquarium sound' : 'Play aquarium sound'} title="Aquarium sound (M)">
-            {sound ? <Volume2 size={19} strokeWidth={1.5} /> : <AudioLines size={19} strokeWidth={1.5} />}<span>{audioStatus === 'waiting' && sound ? 'Sound ready' : audioStatus === 'unavailable' ? 'Sound unavailable' : `Sound ${sound ? 'on' : 'off'}`}</span>
-          </button>
-          <span className="tool-divider" />
-          <button className="tool-button square" onClick={() => setPaused(value => !value)} aria-label={paused ? 'Resume aquarium' : 'Pause aquarium'} title={paused ? 'Resume (Space)' : 'Pause (Space)'}>{paused ? <Play size={18} strokeWidth={1.5} /> : <Pause size={18} strokeWidth={1.5} />}</button>
-          <button className={`tool-button square ${panel === 'settings' ? 'active' : ''}`} onClick={() => setPanel(value => value === 'settings' ? null : 'settings')} aria-label="Aquarium settings" aria-expanded={panel === 'settings'} data-panel="settings" title="Adjust your aquarium"><SlidersHorizontal size={18} strokeWidth={1.5} /></button>
-          <span className="tool-divider" />
-          <button className="tool-button square" onClick={() => void toggleFullscreen()} aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} title="Fullscreen (F)">{fullscreen ? <Minimize size={18} strokeWidth={1.5} /> : <Maximize size={18} strokeWidth={1.5} />}</button>
-        </nav>
+    {chosen && <section className="card" ref={card} aria-label={chosen.name} key={chosen.id}>
+      <div className="card-top">
+        <div><h2>{chosen.name}</h2><p className="latin">{chosen.latin}{chosen.count > 1 ? ` · ${chosen.count} in the tank` : ''}</p></div>
+        <div className="card-buttons">
+          <button className="round" onClick={() => browse(-1)} aria-label="Previous animal"><ChevronLeft /></button>
+          <button className="round" onClick={() => browse(1)} aria-label="Next animal"><ChevronRight /></button>
+          <button className="round" onClick={close} aria-label="Close"><X /></button>
+        </div>
       </div>
-      <span className="keyboard-note"><kbd>H</kbd> to hide controls</span>
+      <p className="fact">{chosen.fact}</p>
+      <dl><div><dt>Now</dt><dd><span ref={status} /></dd></div><div><dt>Lives</dt><dd>{chosen.zone}</dd></div><div><dt>Size</dt><dd>{chosen.length}</dd></div><div><dt>Eats</dt><dd>{chosen.eats}</dd></div></dl>
+    </section>}
+
+    <div className="controls fades" ref={controls}>
+      {hint && ready && !paused && !panel && !chosen && <p className="hint">{coarse ? 'Tap' : 'Click'} the water to feed. {coarse ? 'Tap' : 'Click'} an animal to meet it. Hold to call the fish over.</p>}
+      {panel === 'light' && <section className="panel" aria-label="Light">
+        <PanelTitle title="Light" onClose={() => setPanel(null)} />
+        {moods.map(item => <button key={item.id} className={`mood ${item.id}`} onClick={() => { change({ mood: item.id }); setPanel(null) }} aria-pressed={mood === item.id}>
+          <span className="swatch"><item.icon aria-hidden="true" /></span>
+          <span><strong>{item.name}</strong><small>{item.caption}</small></span>
+          {mood === item.id && <Check aria-hidden="true" />}
+        </button>)}
+      </section>}
+      {panel === 'animals' && <section className="panel wide-panel" aria-label="Animals">
+        <PanelTitle title="Animals in the tank" onClose={() => setPanel(null)} />
+        <div className="guide">{everyone.map(entry => <button key={entry.id} onClick={() => { opener.current = controls.current?.querySelector('[data-panel="animals"]') ?? null; select(entry.id); window.setTimeout(() => card.current?.querySelector<HTMLElement>('button')?.focus()) }}>
+          <strong>{entry.name}{entry.count > 1 ? ` ×${entry.count}` : ''}</strong><small>{entry.zone}</small>
+        </button>)}</div>
+      </section>}
+      {panel === 'settings' && <section className="panel" aria-label="Settings">
+        <PanelTitle title="Settings" onClose={() => setPanel(null)} />
+        <div className="setting-row">
+          <button className="text-button boxed" onClick={() => setPaused(value => !value)}>{paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}{paused ? 'Play' : 'Pause'}</button>
+          {document.fullscreenEnabled && <button className="text-button boxed" onClick={() => void toggleFullscreen()}>{fullscreen ? <Minimize aria-hidden="true" /> : <Maximize aria-hidden="true" />}{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}</button>}
+        </div>
+        <Slider id="population" name="Fish" value={population} min={3} max={ROSTER.length} step={1} text={String(population)} onChange={value => change({ population: value })} />
+        <Slider id="current" name="Water current" value={current} min={0} max={1.6} step={0.1} text={current < 0.15 ? 'Still' : current < 0.8 ? 'Gentle' : current > 1.2 ? 'Strong' : 'Medium'} onChange={value => change({ current: value })} />
+        <Slider id="light" name="Brightness" value={light} min={0.6} max={1.3} step={0.05} text={`${Math.round(light * 100)}%`} onChange={value => change({ light: value })} />
+        <button className="text-button" onClick={() => change({ current: defaults.current, light: defaults.light, population: defaults.population })}>Reset sliders</button>
+        {!coarse && <p className="keys"><kbd>E</kbd> feed <kbd>Space</kbd> pause <kbd>M</kbd> sound <kbd>F</kbd> fullscreen <kbd>H</kbd> hide controls</p>}
+        <p className="credit">Filter recording by <a href="https://freesound.org/people/DudeAwesome/sounds/386023/" target="_blank" rel="noreferrer">DudeAwesome</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>, edited into a loop.</p>
+      </section>}
+      <nav className="toolbar" aria-label="Aquarium controls">
+        <button className="tool feed" onClick={feed} aria-label="Feed the fish"><Utensils /><span>Feed</span></button>
+        {tab('light', 'Light', activeMood.icon, `Light: ${activeMood.name}`)}
+        {tab('animals', 'Animals', Fish)}
+        <button className="tool" onClick={() => change({ sound: !sound })} aria-pressed={sound} aria-label="Sound" disabled={audioStatus === 'unavailable'}>{sound ? <Volume2 /> : <VolumeX />}<span>{audioStatus === 'unavailable' ? 'No sound' : sound ? 'Sound' : 'Muted'}</span></button>
+        {tab('settings', 'Settings', SlidersHorizontal)}
+      </nav>
     </div>
-    {notice && <div className="toast" role="status">{notice}</div>}
+    <div className="toast" role="status">{notice && <span>{notice}</span>}</div>
   </main>
+}
+
+function PanelTitle({ title, onClose }: { title: string; onClose: () => void }) {
+  return <div className="panel-title"><h2>{title}</h2><button className="round" onClick={onClose} aria-label={`Close ${title.toLowerCase()}`}><X /></button></div>
+}
+function Slider({ id, name, text, onChange, ...range }: { id: string; name: string; text: string; value: number; min: number; max: number; step: number; onChange: (value: number) => void }) {
+  return <div className="slider"><label htmlFor={id}>{name}<output htmlFor={id}>{text}</output></label>
+    <input id={id} type="range" {...range} aria-valuetext={text} onChange={event => onChange(Number(event.target.value))} /></div>
 }

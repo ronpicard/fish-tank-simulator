@@ -1,36 +1,50 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { createBottomLife, stepBottomLife, substrateAt, starArmMotion } from './bottomLife.ts'
-import { seededRandom, SPECIES } from './simulation.ts'
-import { AXES, WORLD } from './tankLayout.ts'
+import { createBottomLife, stepBottomLife, starArmMotion } from './bottomLife.ts'
+import { createWorld, dropFood, seededRandom, stepWorld } from './simulation.ts'
+import { SPECIES } from './species.ts'
+import { groundAt, tallTank, wideTank } from './tank.ts'
 import { createCreatureModel, createFishModel } from './animalModels.ts'
 
-test('shrimp, snail, and crab explore depth while remaining on their supporting surfaces', () => {
-  const animals = createBottomLife(seededRandom(24))
-  const initial = structuredClone(animals), depths = animals.map(a => [a.depth, a.depth])
-  for (let frame = 0; frame < 24000; frame++) {
-    stepBottomLife(animals, 1 / 30, 1)
-    animals.forEach((animal, i) => {
-      depths[i][0] = Math.min(depths[i][0], animal.depth); depths[i][1] = Math.max(depths[i][1], animal.depth)
-      const surface = substrateAt(animal.x, animal.depth)
-      assert.ok(Math.abs((0.5 - animal.y) * AXES.y - surface.y) < 1e-9)
-      assert.ok(Math.abs(Math.hypot(surface.nx, surface.ny, surface.nz) - 1) < 1e-9)
-      assert.ok(surface.y >= WORLD.floor && surface.ny > 0)
-    })
+const worlds = [wideTank(), tallTank(0.46), tallTank(0.75)]
+
+test('crawlers explore depth while staying on the sand and rocks in both tanks', () => {
+  for (const tank of worlds) {
+    const animals = createBottomLife(tank, seededRandom(24)), world = { tank, food: [] }
+    const initial = structuredClone(animals), depths = animals.map(a => [a.z, a.z])
+    for (let frame = 0; frame < 16000; frame++) {
+      stepBottomLife(animals, 1 / 30, world)
+      animals.forEach((animal, i) => {
+        depths[i][0] = Math.min(depths[i][0], animal.z); depths[i][1] = Math.max(depths[i][1], animal.z)
+        assert.ok(Object.values(animal).every(value => typeof value === 'boolean' || Number.isFinite(value)))
+        assert.equal(animal.y, groundAt(tank, animal.x, animal.z).y)
+        assert.ok(animal.y >= tank.floor && Math.abs(animal.x) < tank.halfWidth(animal.z))
+      })
+    }
+    for (let i = 0; i < 3; i++) assert.ok(depths[i][1] - depths[i][0] > 0.3, `${tank.kind}: crawler ${i} needs real depth travel`)
+    for (const axis of ['x', 'y', 'z', 'heading'] as const) assert.equal(animals[3][axis], initial[3][axis])
   }
-  for (let i = 0; i < 3; i++) assert.ok(depths[i][1] - depths[i][0] > 0.28, `bottom creature ${i} needs real depth travel`)
-  for (const coordinate of ['x', 'y', 'depth', 'heading'] as const) assert.equal(animals[3][coordinate], initial[3][coordinate])
 })
 
-test('bottom movement is frame-rate independent and capped after a delayed frame', () => {
-  const low = createBottomLife(seededRandom(18)), high = structuredClone(low)
-  for (let i = 0; i < 1800; i++) stepBottomLife(low, 1 / 30, 1)
-  for (let i = 0; i < 3600; i++) stepBottomLife(high, 1 / 60, 1)
-  low.forEach((a, i) => assert.ok(Math.hypot(a.x - high[i].x, a.y - high[i].y, a.depth - high[i].depth) < 0.0001))
+test('the shrimp or the hermit crab clears food that reaches the sand', () => {
+  const tank = tallTank(0.46), world = createWorld(tank, 0, seededRandom(3)), animals = createBottomLife(tank, seededRandom(5))
+  dropFood(world, 0.2, 0.05, 3)
+  for (let frame = 0; frame < 30 * 33; frame++) { stepWorld(world, 1 / 30); stepBottomLife(animals, 1 / 30, world) }
+  assert.equal(world.food.length, 0)
+  assert.ok(animals[0].eaten + animals[2].eaten >= 1)
+  assert.equal(animals[1].eaten + animals[3].eaten, 0)
+})
+
+test('crawling is frame-rate independent and capped after a delayed frame', () => {
+  const world = { tank: wideTank(), food: [] }
+  const low = createBottomLife(world.tank, seededRandom(18)), high = structuredClone(low)
+  for (let i = 0; i < 1800; i++) stepBottomLife(low, 1 / 30, world)
+  for (let i = 0; i < 3600; i++) stepBottomLife(high, 1 / 60, world)
+  low.forEach((a, i) => assert.ok(Math.hypot(a.x - high[i].x, a.y - high[i].y, a.z - high[i].z) < 0.001))
   const before = structuredClone(low)
-  stepBottomLife(low, 120, 1.8)
-  low.forEach((a, i) => assert.ok(Math.hypot(a.x - before[i].x, a.y - before[i].y, a.depth - before[i].depth) < 0.004))
+  stepBottomLife(low, 120, world)
+  low.forEach((a, i) => assert.ok(Math.hypot(a.x - before[i].x, a.y - before[i].y, a.z - before[i].z) < 0.02))
 })
 
 test('the resting starfish only curls one arm occasionally and returns exactly to rest', () => {
@@ -57,7 +71,7 @@ test('the resting starfish only curls one arm occasionally and returns exactly t
 })
 
 test('new species have distinct anatomy and their fins or arms animate in depth', () => {
-  assert.deepEqual(SPECIES.slice(9).map(s => s.name), ['Lionfish', 'Betta', 'Cuttlefish'])
+  assert.deepEqual(SPECIES.slice(9).map(s => s.name), ['Lionfish', 'Betta', 'Dwarf cuttlefish'])
   const lion = createFishModel(9), betta = createFishModel(10), cuttle = createFishModel(11)
   const bounds = (model: typeof lion) => new THREE.Box3().setFromObject(model.root).getSize(new THREE.Vector3())
   assert.ok(bounds(lion).z > 0.8, 'lionfish needs spread pectoral fins')

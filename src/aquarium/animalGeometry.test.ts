@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { createBodyGeometry, createShellGeometry, createStarGeometry } from './animalGeometry.ts'
 import { createFishModel, createCreatureModel } from './animalModels.ts'
-import { SPECIES } from './simulation.ts'
+import { SPECIES } from './species.ts'
 
 function signedVolume(geometry: THREE.BufferGeometry) {
   const position = geometry.getAttribute('position'), index = geometry.getIndex()!
@@ -57,4 +57,13 @@ test('every species retains visible depth when turning toward the glass', () => 
   }
   geometries.forEach(geometry => geometry.dispose())
   materials.forEach(material => material.dispose())
+})
+
+test('rigid parts are joined, so a full tank stays cheap to draw', () => {
+  const draws = (species: number) => {
+    let count = 0
+    createFishModel(species).root.traverse(object => { if (object instanceof THREE.Mesh || object instanceof THREE.LineSegments) count++ })
+    return count
+  }
+  for (let i = 0; i < 11; i++) assert.ok(draws(i) <= 14, `${SPECIES[i].name} needs ${draws(i)} draw calls`)
 })

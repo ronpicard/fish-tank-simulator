@@ -6,13 +6,21 @@ These original project assets were made with the built-in image generation tool,
 - `public/assets/home-fish.png`: transparent 3 × 3 atlas of nine distinct small fish, 1254 × 1254. Rows contain clownfish/cardinalfish/gramma, firefish/wrasse/goby, and chromis/mandarin/blenny.
 - `public/assets/home-creatures.png`: transparent 2 × 2 atlas of cleaner shrimp, cerith snail, hermit crab, and starfish, 1254 × 1254.
 
-Exact prompts are saved in `public/assets/home-generation-prompts.json`. The built-in tool returned the sizes above rather than the requested 2048 output sizes. The original tank photograph supplies both the live background and the static fallback. A depth-tested mask of its rock and coral silhouettes occludes distant fish. The fish and creature atlases remain as original artwork references; the renderer no longer loads them.
+Exact prompts are saved in `public/assets/home-generation-prompts.json`. The built-in tool returned the sizes above rather than the requested 2048 output sizes. The fish and creature atlases and the PNG photograph remain at their original addresses; the app no longer loads them.
+
+Three files are derived from these assets:
+
+- `public/assets/home-tank.webp`: the tank photograph, re-encoded. It is the wide tank's background and the still picture shown without WebGL.
+- `public/assets/reef-cutout.webp`: the rocks and corals cut out of the photograph by `scripts/cut-reef.py`. It builds the tall tank and hides fish that swim behind the reef.
+- `public/assets/pelagic-preview.jpg`: a screenshot of the app for link previews.
+
+The tall tank's water, surface, sand, plants and light are drawn by shaders in `src/aquarium/scenery.ts`.
 
 The live animals are original procedural 3D models built with Three.js in `src/aquarium/animalGeometry.ts`, `src/aquarium/animalModels.ts`, `src/aquarium/modelParts.ts`, and `src/aquarium/cuttlefishModel.ts`. Bodies, shells, starfish arms, eyes, gills, legs, and antennae use solid meshes. Curved fin membranes and fin rays move independently. The lionfish and betta have distinct fin shapes and procedural pigments; the cuttlefish has a solid mantle, eight arms, and rippling side fins. Starfish arm-tip deformation is coordinated with its raised surface detail. Species markings and fine scale variation are generated in the material shader. No externally hosted models, animal textures, or additional model downloads are required.
 
 The first version's open-ocean artwork and prompts are preserved in `artwork/previous-reef/`, outside the published assets.
 
-Lucide supplies interface icons under the ISC license. DM Sans and Manrope are loaded from Google Fonts, with system font fallbacks.
+Lucide supplies interface icons under the ISC license. The Manrope typeface, by The Manrope Project Authors, is bundled from `@fontsource-variable/manrope` under the SIL Open Font License 1.1.
 
 ## Aquarium recording
 

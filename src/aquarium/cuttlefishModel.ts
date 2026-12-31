@@ -1,12 +1,13 @@
 import * as THREE from 'three'
 import type { AnimalModel } from './animalModels.ts'
 import { createBodyGeometry } from './animalGeometry.ts'
-import { v, wet, ellipsoid, curve } from './modelParts.ts'
+import { v, wet, ellipsoid, curve, bake } from './modelParts.ts'
 
 /** A broad mantle, paired ribbon fins, eight short arms, and lateral W-shaped pupils. */
 export function createCuttlefishModel(): AnimalModel {
   const root = new THREE.Group(); root.name = 'cuttlefish-3d'
   const skin = wet(0xffffff, 0.67), clock = { value: 0 }
+  skin.userData.plain = false
   skin.onBeforeCompile = shader => {
     shader.uniforms.uCuttleTime = clock
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vMantle;')
@@ -64,6 +65,7 @@ export function createCuttlefishModel(): AnimalModel {
     for (let j = 0; j < 5; j++) ellipsoid(arm, wet(0xbaae8d, 0.8), v(0.035 + j * 0.034, -0.023, Math.sin(angle) * j * 0.006), v(0.006, 0.003, 0.006))
     root.add(arm); arms.push(arm)
   }
+  bake(root)
   return {
     root,
     animate(time, activity) {

@@ -11,6 +11,8 @@ export class AquariumAudio {
   private failed = false
   private enabled = true
   private disposed = false
+  /** Set by the first tap or key press; browsers block sound before that. */
+  private allowed = false
 
   constructor(private onStatus: (status: AudioStatus) => void = () => {}) {}
 
@@ -68,6 +70,7 @@ export class AquariumAudio {
   setEnabled(enabled: boolean) {
     this.enabled = enabled
     if (this.disposed) return
+    if (!this.allowed) { this.onStatus(enabled ? 'waiting' : 'muted'); return }
     try {
       if (enabled) this.initialize()
       if (enabled && this.context && !document.hidden) {
@@ -84,7 +87,7 @@ export class AquariumAudio {
     }
   }
 
-  unlock = () => { if (this.enabled) this.setEnabled(true) }
+  unlock = () => { this.allowed = true; if (this.enabled) this.setEnabled(true) }
 
   visibility = () => {
     if (!this.context || this.disposed) return

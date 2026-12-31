@@ -1,9 +1,10 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 export const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
 export const wet = (color: THREE.ColorRepresentation, roughness = 0.42) => new THREE.MeshPhysicalMaterial({
   color, roughness, metalness: 0, clearcoat: 0.18, clearcoatRoughness: 0.31,
-  depthWrite: true, envMapIntensity: 0.22,
+  depthWrite: true, envMapIntensity: 0.22, userData: { plain: true },
 })
 export function ellipsoid(parent: THREE.Object3D, material: THREE.Material, center: THREE.Vector3, scale: THREE.Vector3) {
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), material)
@@ -51,7 +52,7 @@ export function fan(parent: THREE.Object3D, origin: THREE.Vector3, tips: THREE.V
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   geometry.setIndex(indices); geometry.computeVertexNormals()
   const material = wet(color, 0.53)
-  material.side = THREE.DoubleSide; material.transparent = true; material.opacity = opacity; material.depthWrite = false
+  material.side = THREE.DoubleSide; material.transparent = true; material.opacity = opacity; material.depthWrite = false; material.forceSinglePass = true
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms)
     shader.vertexShader = bendVertex(shader.vertexShader)
@@ -88,4 +89,38 @@ export function fan(parent: THREE.Object3D, origin: THREE.Vector3, tips: THREE.V
 export function animateFan(group: THREE.Group, time: number, ripple: number) {
   const uniforms = group.userData.finUniforms
   uniforms.uFinTime.value = time; uniforms.uFinRipple.value = ripple
+}
+
+/** Shared by every skin, so light rippling over the animals matches the scenery. */
+export const waterLight = { uWaterTime: { value: 0 }, uDapple: { value: 0.5 } }
+
+const isPlain = (object: THREE.Object3D): object is THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial> =>
+  object instanceof THREE.Mesh && !(object instanceof THREE.InstancedMesh) && !object.name && !object.userData.moves
+  && object.material instanceof THREE.MeshPhysicalMaterial && Boolean(object.material.userData.plain) && object.children.length === 0
+
+/**
+ * Joins the rigid eyes, spines and joints of each moving part into one mesh.
+ * The lionfish alone drops from about forty draw calls to a handful.
+ */
+export function bake(group: THREE.Object3D) {
+  group.children.forEach(child => { if (child instanceof THREE.Group) bake(child) })
+  const parts = group.children.filter(isPlain)
+  for (const glossy of [true, false]) {
+    const bucket = parts.filter(part => (part.material.roughness < 0.2) === glossy)
+    if (bucket.length < 2) continue
+    const geometries = bucket.map(part => {
+      part.updateMatrix()
+      const geometry = part.geometry.clone().applyMatrix4(part.matrix)
+      geometry.deleteAttribute('uv')
+      const count = geometry.getAttribute('position').count, colors = new Float32Array(count * 3)
+      for (let i = 0; i < count; i++) part.material.color.toArray(colors, i * 3)
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+      return geometry
+    })
+    const roughness = bucket.reduce((sum, part) => sum + part.material.roughness, 0) / bucket.length
+    const material = wet(0xffffff, roughness); material.vertexColors = true
+    group.add(new THREE.Mesh(mergeGeometries(geometries), material))
+    geometries.forEach(geometry => geometry.dispose())
+    bucket.forEach(part => { group.remove(part); part.geometry.dispose(); part.material.dispose() })
+  }
 }

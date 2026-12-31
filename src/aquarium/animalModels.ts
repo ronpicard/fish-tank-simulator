@@ -5,14 +5,22 @@ export interface AnimalModel {
   root: THREE.Group
   animate: (time: number, activity: number) => void
 }
-import { v, wet, ellipsoid, curve, fan, animateFan } from './modelParts.ts'
+import { v, wet, ellipsoid, curve, fan, animateFan, bake, waterLight } from './modelParts.ts'
 import { createCuttlefishModel } from './cuttlefishModel.ts'
 import { starArmMotion } from './bottomLife.ts'
 
 const fishSkins = /* glsl */ `
   varying vec3 vAnimalPosition;
+  varying vec3 vWaterPosition;
   uniform float uSpecies;
+  uniform float uWaterTime;
+  uniform float uDapple;
   float hashFish(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float dapple(vec3 p) {
+    float a = sin(p.x * 21.0 + uWaterTime * 1.3 + sin(p.z * 13.0 - uWaterTime * 0.7) * 1.8);
+    float b = sin(p.x * 13.0 - p.z * 17.0 - uWaterTime * 1.1);
+    return pow(1.0 - abs(a + b) * 0.5, 5.0) * uDapple;
+  }
   vec3 fishPigment(vec3 p) {
     float x = p.x;
     vec3 color = vec3(0.94, 0.21, 0.015);
@@ -75,14 +83,15 @@ export function createFishModel(species: number): AnimalModel {
   const root = new THREE.Group(), profile = profiles[species]
   const lion = species === 9, betta = species === 10, finPattern = lion ? 1 : betta ? 2 : 0
   root.name = `fish-3d-${species}`
-  const skin = wet(0xffffff, 0.40)
+  const skin = wet(0xffffff, 0.40); skin.userData.plain = false
   skin.iridescence = betta ? 0.35 : species === 6 ? 0.18 : 0.045
   skin.iridescenceIOR = 1.3
-  const uniforms = { uTime: { value: 0 }, uActivity: { value: 0.5 }, uSpecies: { value: species } }
+  const uniforms = { ...waterLight, uTime: { value: 0 }, uActivity: { value: 0.5 }, uSpecies: { value: species } }
   skin.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms)
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
       varying vec3 vAnimalPosition;
+      varying vec3 vWaterPosition;
       uniform float uTime;
       uniform float uActivity;
     `).replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
@@ -94,11 +103,12 @@ export function createFishModel(species: number): AnimalModel {
       vAnimalPosition = position;
       float flex = max(0.0, (0.13 - position.x) / 0.51);
       transformed.z += sin(uTime + position.x * 7.0) * flex * flex * (0.018 + uActivity * 0.012);
+      vWaterPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;
     `)
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + fishSkins)
-      .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= fishPigment(vAnimalPosition);')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= fishPigment(vAnimalPosition) * (1.0 + dapple(vWaterPosition) * 0.9 * smoothstep(-0.08, 0.12, vAnimalPosition.y));')
   }
-  skin.customProgramCacheKey = () => 'volumetric-fish-skin-v1'
+  skin.customProgramCacheKey = () => 'volumetric-fish-skin-v2'
   const body = new THREE.Mesh(createBodyGeometry(profile), skin)
   body.name = 'solid-body'; root.add(body)
   const tail = new THREE.Group(); tail.position.x = -0.36; root.add(tail)
@@ -144,6 +154,7 @@ export function createFishModel(species: number): AnimalModel {
   }
   const lips = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.003, 6, 16), wet(species === 0 ? 0xd57835 : 0xa38c70))
   lips.position.set(0.389, -0.012, 0); lips.rotation.y = Math.PI / 2; root.add(lips)
+  bake(root)
   return {
     root,
     animate(time, activity) {
@@ -169,7 +180,7 @@ export function createCreatureModel(kind: number): AnimalModel {
   const root = new THREE.Group()
   root.name = ['cleaner-shrimp-3d', 'cerith-snail-3d', 'hermit-crab-3d', 'starfish-3d'][kind]
   const movers: { object: THREE.Object3D; axis: 'x' | 'y' | 'z'; base: number; amplitude: number; phase: number }[] = []
-  const animatePart = (object: THREE.Object3D, axis: 'x' | 'y' | 'z', amplitude: number, phase: number) => movers.push({ object, axis, base: object.rotation[axis], amplitude, phase })
+  const animatePart = (object: THREE.Object3D, axis: 'x' | 'y' | 'z', amplitude: number, phase: number) => { object.userData.moves = true; movers.push({ object, axis, base: object.rotation[axis], amplitude, phase }) }
   const red = wet(0xb64022, 0.43), ivory = wet(0xd7c8a3, 0.52), dark = wet(0x030607, 0.13)
   let animateStar: ((time: number) => void) | undefined
   if (kind === 0) {
@@ -196,7 +207,7 @@ export function createCreatureModel(kind: number): AnimalModel {
       }
     }
   } else if (kind === 1 || kind === 2) {
-    const shellMaterial = wet(0xffffff, 0.68); shellMaterial.vertexColors = true
+    const shellMaterial = wet(0xffffff, 0.68); shellMaterial.userData.plain = false; shellMaterial.vertexColors = true
     root.add(new THREE.Mesh(createShellGeometry(), shellMaterial))
     const foot = ellipsoid(root, kind === 1 ? wet(0x716650, 0.75) : red, v(0.14, -0.11, 0), v(kind === 1 ? 0.25 : 0.17, 0.066, 0.11))
     animatePart(foot, 'y', 0.035, 0)
@@ -255,6 +266,7 @@ export function createCreatureModel(kind: number): AnimalModel {
       previousAmount = amount
     }
   }
+  bake(root)
   return {
     root,
     animate(time, activity) {
